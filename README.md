@@ -3,16 +3,20 @@
 [![CI](https://github.com/luqmanfauzi2005-source/lakban/actions/workflows/ci.yml/badge.svg)](https://github.com/luqmanfauzi2005-source/lakban/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Localhost reverse proxy and CLI that strips secrets out of outgoing LLM requests before they leave your machine. No root CA certificates, no cloud middleman, single Go binary.
-
-You paste a config file or `.env` into an AI coding agent; `lakban` sits between your agent and OpenAI, Anthropic, or Gemini and rewrites the JSON payload on the way out:
+Localhost reverse proxy and CLI that strips secrets out of LLM requests before they leave your machine — no root CA install, single Go binary.
 
 ```json
 // Sent by your AI agent
 {"model": "gpt-4o", "messages": [{"role": "user", "content": "check key sk-proj-abcdefghijklmnopqrstuvwxyz123456"}]}
 
-// Forwarded to upstream
+// Forwarded to OpenAI / Anthropic / Gemini
 {"model": "gpt-4o", "messages": [{"role": "user", "content": "check key [REDACTED:openai-api-key]"}]}
+```
+
+```text
+$ lakban scan .
+config.txt:1: rule=github-token category=api-key severity=critical [REDACTED]
+found 1 potential secret(s)
 ```
 
 ## Quick Start
@@ -25,7 +29,7 @@ go build -o lakban ./cmd/lakban
 ./lakban start   # listens on http://127.0.0.1:8080 (mode: redact)
 ```
 
-Point your SDK or coding agent at the proxy:
+Point your AI coding agent or SDK at `lakban`:
 
 ```bash
 export OPENAI_BASE_URL=http://127.0.0.1:8080/openai/v1
@@ -33,32 +37,38 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:8080/anthropic
 export GEMINI_API_BASE=http://127.0.0.1:8080/gemini
 ```
 
-Open `http://127.0.0.1:8080/_lakban/` for the live, read-only dashboard (metadata only—no raw secrets, auth headers, or URL paths are stored or streamed).
+Open `http://127.0.0.1:8080/_lakban/` for the read-only live telemetry feed (metadata only — no raw secrets, auth headers, or URL paths are stored or streamed).
 
-## How It Works
+## Detection & Modes
 
-`lakban` inspects outgoing JSON request bodies (headers like `Authorization` and `x-api-key` pass straight through to the provider and are stripped from logs/telemetry).
+| Layer | What it handles |
+| :--- | :--- |
+| `.env` exact match | Values loaded from `.env` / `.env.local` (including multi-line PEMs), skipping booleans, numbers, and credential-free URLs |
+| Built-in rules | Full & truncated PEM keys, OpenAI/Anthropic/AWS/GitHub/Google/Slack/Stripe/HuggingFace/NPM tokens, JWTs, DB & webhook URLs, Luhn cards, emails |
+| Entropy scanner | Charset-aware thresholds (`hex >= 3.0`, `base64/mixed >= 4.2`), skipping `data:...;base64,...` URIs, binary fields, and file paths |
+| Modes | `redact` (default: replaces high/critical findings), `block` (`400` before upstream), `audit` (logs metadata, forwards original bytes) |
 
-1. **Loopback & endpoint checks** — rejects non-loopback `Host` headers (DNS-rebinding protection) and unknown endpoints by default (`403`).
-2. **Fail-closed gatekeeper** — rejects oversized payloads, unsupported `Content-Encoding`, malformed JSON, or truncated PEM blocks before any upstream connection is opened.
-3. **Multi-layer detection** — matches `.env` values, PEM keys, provider tokens (OpenAI, Anthropic, AWS, GitHub, Google, Slack, Stripe, HuggingFace, NPM), JWTs, database/webhook URLs, Luhn card numbers, and high-entropy strings (skipping base64 image data URIs and file paths).
-4. **Modes** — `redact` (default: replaces high/critical secrets), `block` (returns `400` without calling upstream), or `audit` (logs metadata only, forwards original bytes).
+Request guards run in all modes before any upstream connection is opened: loopback-only `Host` header check, `403` on unknown endpoints by default, `MaxBodyBytes` limit, `Content-Encoding` check, valid JSON check, and `400` on truncated PEM keys in `redact`/`block`.
 
 ## Opt-In Rehydration (`--rehydrate`)
 
-By default, redacted secrets stay `[REDACTED:<rule>]`. With `--rehydrate` (or `rehydrate: true`), `lakban` swaps secrets for request-scoped HMAC placeholders (`<<LAKBAN_<hmac8>_<idx>>>`) and restores them in the assistant's text response (JSON and SSE streams).
+Disabled by default. With `--rehydrate` (or `rehydrate: true`), `lakban` replaces secrets with request-scoped HMAC placeholders (`<<LAKBAN_<hmac8>_<idx>>>`) and restores them in the assistant's text response (non-streaming JSON and SSE streams).
 
-Tool-call / function-call arguments (`tool_calls[].function.arguments`, `input_json_delta`, `functionCall.args`) are never rehydrated, so a prompt-injected model cannot trick the proxy into passing your secret into a tool execution.
+Tool-call arguments (`tool_calls[].function.arguments`, `input_json_delta`, `functionCall.args`) are never rehydrated, preventing prompt-injected tool calls from passing secrets into tool execution.
 
-## CLI Reference
+## CLI
 
-| Command | What it does |
+| Command | Purpose |
 | :--- | :--- |
-| `lakban start` | Start proxy & `/_lakban/` dashboard. Flags: `--config`, `--mode redact\|block\|audit`, `--port`, `--host`, `--rehydrate`, `--allow-remote`, `--allow-unknown-json`. |
-| `lakban scan <path>` | Scan local files/dirs in CI (`--max-bytes`). Exits `1` on findings, masks matched values, skips binaries, respects `.gitignore` and `.lakbanignore` (`re:` for regex). |
+| `lakban start` | Run the proxy and `/_lakban/` dashboard. Flags: `--config`, `--mode`, `--port`, `--host`, `--rehydrate`, `--allow-remote`, `--allow-unknown-json`. |
+| `lakban scan <path>` | CI-ready local scanner (`--max-bytes`). Exits `1` on findings, masks matched text, skips binaries, honors `.gitignore` and `.lakbanignore` (`re:` for regex). |
 | `lakban init [dir]` | Write starter `lakban.yaml` and `.lakbanignore` without overwriting existing files. |
 
-See [lakban.example.yaml](lakban.example.yaml) for custom rules, allowlists, and provider overrides.
+See [lakban.example.yaml](lakban.example.yaml) for custom rules, allowlists, and provider configuration.
+
+## Status
+
+Pre-1.0. Scans outgoing JSON request bodies on supported provider routes (`/openai/v1/chat/completions`, `/openai/v1/responses`, `/anthropic/v1/messages`, `/gemini/v1beta/models/*`); auth headers pass through untouched and response bodies are not scanned.
 
 ## License
 
