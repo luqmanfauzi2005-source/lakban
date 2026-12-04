@@ -1,6 +1,6 @@
 # lakban
 
-[![CI](https://github.com/luqmanfauzi2005-source/lakban/actions/workflows/ci.yml/badge.svg)](https://github.com/luqmanfauzi2005-source/lakban/actions/workflows/ci.yml)
+[![CI](https://github.com/luqmanfauzi2005-source/lakban/actions/workflows/main.yml/badge.svg)](https://github.com/luqmanfauzi2005-source/lakban/actions/workflows/main.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Localhost reverse proxy and CLI that strips secrets out of LLM requests before they leave your machine — no root CA install, single Go binary.
