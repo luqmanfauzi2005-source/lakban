@@ -1,33 +1,31 @@
-# `lakban`
+# lakban
 
-Local LLM secret-leak prevention reverse proxy and CLI written in Go (`1.27`). Runs 100% on `localhost` with zero external dependencies or root CA setup.
+[![CI](https://github.com/luqmanfauzi2005-source/lakban/actions/workflows/ci.yml/badge.svg)](https://github.com/luqmanfauzi2005-source/lakban/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-## Product Scope
+Localhost reverse proxy and CLI that strips secrets out of outgoing LLM requests before they leave your machine. No root CA certificates, no cloud middleman, single Go binary.
 
-- **In scope:** Local scanning of outgoing **JSON request bodies** routed through the proxy (`redact`, `block`, `audit`), plus local file scanning via `lakban scan`.
-- **Out of scope:** Non-auth headers, query strings, and response bodies are not scanned. Auth headers are forwarded to the upstream provider as-is and stripped from all logs and telemetry.
+You paste a config file or `.env` into an AI coding agent; `lakban` sits between your agent and OpenAI, Anthropic, or Gemini and rewrites the JSON payload on the way out:
 
-## Architecture
+```json
+// Sent by your AI agent
+{"model": "gpt-4o", "messages": [{"role": "user", "content": "check key sk-proj-abcdefghijklmnopqrstuvwxyz123456"}]}
 
-```text
-Client (AI Agent / SDK)
-  -> Host-Header Guard (loopback only, DNS-rebinding protection)
-  -> Router (/_lakban dashboard/SSE vs provider prefix; rejects unknown endpoints by default)
-  -> Fail-Closed Gatekeeper (MaxBodyBytes, Content-Encoding, valid JSON; 0 upstream calls on failure)
-  -> JSON Tree Walker (UseNumber) + Multi-Layer Detector (.env, PEM, API keys, JWT, DB/webhook URLs, Luhn, entropy)
-  -> Ephemeral Vault (HMAC placeholders; opt-in scoped rehydration)
-  -> Upstream ReverseProxy (strips Accept-Encoding, recomputes Content-Length, sanitized ErrorHandler)
+// Forwarded to upstream
+{"model": "gpt-4o", "messages": [{"role": "user", "content": "check key [REDACTED:openai-api-key]"}]}
 ```
 
 ## Quick Start
 
 ```bash
-go build ./cmd/lakban
-./lakban init
-./lakban start
+git clone https://github.com/luqmanfauzi2005-source/lakban.git
+cd lakban
+go build -o lakban ./cmd/lakban
+./lakban init    # optional: creates lakban.yaml and .lakbanignore
+./lakban start   # listens on http://127.0.0.1:8080 (mode: redact)
 ```
 
-Point your AI agent or SDK base URL to `lakban`:
+Point your SDK or coding agent at the proxy:
 
 ```bash
 export OPENAI_BASE_URL=http://127.0.0.1:8080/openai/v1
@@ -35,16 +33,33 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:8080/anthropic
 export GEMINI_API_BASE=http://127.0.0.1:8080/gemini
 ```
 
-Open the read-only live telemetry dashboard at `http://127.0.0.1:8080/_lakban/`.
+Open `http://127.0.0.1:8080/_lakban/` for the live, read-only dashboard (metadata only—no raw secrets, auth headers, or URL paths are stored or streamed).
 
-## CLI Commands
+## How It Works
 
-- `lakban start [--config lakban.yaml] [--mode redact|block|audit] [--rehydrate] [--allow-remote] [--allow-unknown-json]`
-- `lakban scan <path> [--config lakban.yaml] [--max-bytes 2097152]` — CI-ready local scanner (exits `1` on findings, zero-secret masked output, skips binary/oversized files, respects `.gitignore` and `.lakbanignore`).
-- `lakban init [dir]` — creates starter `lakban.yaml` and `.lakbanignore` without overwriting existing files.
+`lakban` inspects outgoing JSON request bodies (headers like `Authorization` and `x-api-key` pass straight through to the provider and are stripped from logs/telemetry).
 
-## Opt-In Rehydration & Tool-Call Limitation
+1. **Loopback & endpoint checks** — rejects non-loopback `Host` headers (DNS-rebinding protection) and unknown endpoints by default (`403`).
+2. **Fail-closed gatekeeper** — rejects oversized payloads, unsupported `Content-Encoding`, malformed JSON, or truncated PEM blocks before any upstream connection is opened.
+3. **Multi-layer detection** — matches `.env` values, PEM keys, provider tokens (OpenAI, Anthropic, AWS, GitHub, Google, Slack, Stripe, HuggingFace, NPM), JWTs, database/webhook URLs, Luhn card numbers, and high-entropy strings (skipping base64 image data URIs and file paths).
+4. **Modes** — `redact` (default: replaces high/critical secrets), `block` (returns `400` without calling upstream), or `audit` (logs metadata only, forwards original bytes).
 
-Rehydration is **disabled by default** (`rehydrate: false`). When enabled (`--rehydrate`), placeholders (`<<LAKBAN_<hmac8>_<idx>>>`) are scoped strictly to the originating request and rehydrated **only in assistant text fields** (both non-streaming JSON and streaming SSE).
+## Opt-In Rehydration (`--rehydrate`)
 
-> **Important:** Rehydration is **never** applied to tool-call / function-call arguments (`tool_calls[].function.arguments`, OpenAI Responses `function_call` arguments, Anthropic `input_json_delta`, or Gemini `functionCall.args`) or unrelated literal tokens.
+By default, redacted secrets stay `[REDACTED:<rule>]`. With `--rehydrate` (or `rehydrate: true`), `lakban` swaps secrets for request-scoped HMAC placeholders (`<<LAKBAN_<hmac8>_<idx>>>`) and restores them in the assistant's text response (JSON and SSE streams).
+
+Tool-call / function-call arguments (`tool_calls[].function.arguments`, `input_json_delta`, `functionCall.args`) are never rehydrated, so a prompt-injected model cannot trick the proxy into passing your secret into a tool execution.
+
+## CLI Reference
+
+| Command | What it does |
+| :--- | :--- |
+| `lakban start` | Start proxy & `/_lakban/` dashboard. Flags: `--config`, `--mode redact\|block\|audit`, `--port`, `--host`, `--rehydrate`, `--allow-remote`, `--allow-unknown-json`. |
+| `lakban scan <path>` | Scan local files/dirs in CI (`--max-bytes`). Exits `1` on findings, masks matched values, skips binaries, respects `.gitignore` and `.lakbanignore` (`re:` for regex). |
+| `lakban init [dir]` | Write starter `lakban.yaml` and `.lakbanignore` without overwriting existing files. |
+
+See [lakban.example.yaml](lakban.example.yaml) for custom rules, allowlists, and provider overrides.
+
+## License
+
+[MIT](LICENSE)
