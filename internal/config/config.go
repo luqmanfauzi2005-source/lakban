@@ -156,7 +156,6 @@ func Load(path string, explicit bool) (*Config, error) {
 	return cfg, nil
 }
 
-// normalize canonicalises values that have several equivalent spellings.
 func normalize(cfg *Config) {
 	cfg.Host = strings.TrimSpace(cfg.Host)
 	for i := range cfg.Providers {

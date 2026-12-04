@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>lakban — Local LLM Proxy</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0f1115; --card: #171a21; --border: #262b36; --text: #e6e8ee; --muted: #9aa3b2; --accent: #f59e0b; --ok: #22c55e; --warn: #eab308; --bad: #ef4444; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    main { max-width: 960px; margin: 0 auto; padding: 24px 16px; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 20px; }
+    h1 { font-size: 1.25rem; margin: 0; }
+    .badge { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+    .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-bottom: 20px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+    .card h2 { font-size: 0.9rem; margin: 0 0 8px; color: var(--accent); }
+    pre { margin: 0; font-size: 0.78rem; overflow-x: auto; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .act-pass { color: var(--ok); }
+    .act-redact, .act-audit { color: var(--warn); }
+    .act-block, .act-error { color: var(--bad); }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>lakban — Zero-Secret Telemetry</h1>
+      <span id="status" class="badge">connecting...</span>
+    </header>
+
+    <section class="grid">
+      <div class="card">
+        <h2>OpenAI</h2>
+        <pre>OPENAI_BASE_URL=http://127.0.0.1:8080/openai/v1</pre>
+      </div>
+      <div class="card">
+        <h2>Anthropic</h2>
+        <pre>ANTHROPIC_BASE_URL=http://127.0.0.1:8080/anthropic</pre>
+      </div>
+      <div class="card">
+        <h2>Gemini</h2>
+        <pre>GEMINI_API_BASE=http://127.0.0.1:8080/gemini</pre>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Live Metadata Feed (Read-Only)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Request</th>
+            <th>Provider</th>
+            <th>Route</th>
+            <th>Action</th>
+            <th>Findings</th>
+          </tr>
+        </thead>
+        <tbody id="feed"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    const statusEl = document.getElementById("status");
+    const feedEl = document.getElementById("feed");
+    const es = new EventSource("/_lakban/api/events");
+
+    es.onopen = () => { statusEl.textContent = "live"; };
+    es.onerror = () => { statusEl.textContent = "reconnecting"; };
+    es.addEventListener("telemetry", (e) => {
+      const ev = JSON.parse(e.data);
+      const tr = document.createElement("tr");
+      const findings = (ev.findings || []).map(f => `${f.rule_id} (${f.severity} x${f.count})`).join(", ") || "-";
+      const cells = [
+        new Date(ev.timestamp).toLocaleTimeString(),
+        ev.request_id,
+        ev.provider,
+        ev.route_label,
+        ev.action,
+        findings
+      ];
+      cells.forEach((txt, i) => {
+        const td = document.createElement("td");
+        td.textContent = txt;
+        if (i === 4) td.className = "act-" + ev.action;
+        tr.appendChild(td);
+      });
+      feedEl.prepend(tr);
+      while (feedEl.children.length > 200) feedEl.removeChild(feedEl.lastChild);
+    });
+  </script>
+</body>
+</html>

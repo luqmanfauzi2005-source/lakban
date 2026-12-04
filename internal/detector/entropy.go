@@ -26,7 +26,6 @@ const (
 	HexEntropyThreshold = 3.0
 	// DefaultEntropyThreshold is the default minimum entropy for base64/mixed tokens.
 	DefaultEntropyThreshold = 4.2
-	// minEntropyTokenLen is the shortest token considered by the entropy scanner.
 	minEntropyTokenLen = 20
 )
 

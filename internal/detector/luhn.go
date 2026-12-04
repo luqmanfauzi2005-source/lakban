@@ -16,7 +16,7 @@ func ValidLuhn(s string) bool {
 			return false
 		}
 		if n == len(digits) {
-			return false // more than 19 digits
+			return false
 		}
 		digits[n] = int(c - '0')
 		n++
